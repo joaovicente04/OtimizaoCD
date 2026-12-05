@@ -1,0 +1,407 @@
+---
+title: "Onde o salário de dados rende mais?"
+subtitle: "Integração State of Data + DIEESE e alocação ótima de contratações por programação inteira"
+author:
+  - João Vicente Burin Souza
+  - Marlos Fagundes
+  - Jonatha Fernandes
+  - Isac Freitas
+  - Cauã Vinícius
+date: "Dezembro de 2026"
+lang: pt-BR
+format:
+  pdf:
+    pdf-engine: xelatex
+    toc: true
+    number-sections: true
+    colorlinks: true
+    fontsize: 11pt
+    geometry: [margin=2.5cm]
+    fig-pos: "H"
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+library(knitr)
+proc <- if (dir.exists("../dados/processed")) "../dados/processed" else "dados/processed"
+raw  <- sub("processed$", "raw", proc)
+le   <- function(f) read.csv(file.path(proc, f), encoding = "UTF-8", check.names = FALSE)
+fig  <- function(f) normalizePath(file.path(proc, f))
+br   <- function(x, d = 2) formatC(x, format = "f", digits = d, big.mark = ".", decimal.mark = ",")
+pct  <- function(x, d = 2) paste0(br(x, d), "%")
+rs   <- function(x, d = 2) paste0("R\\$ ", br(x, d))   # texto corrido
+rt   <- function(x, d = 2) paste0("R$ ", br(x, d))     # dentro de tabelas
+tab  <- function(df, ...) {
+  if ("ano" %in% names(df)) df$ano <- as.character(df$ano)   # anos sem separador de milhar
+  kable(df, booktabs = TRUE, format.args = list(big.mark = ".", decimal.mark = ","), ...)
+}
+
+consol  <- le("resumo_consolidacao_state_of_data.csv")
+sal     <- le("resumo_salarial_anual_2021_2025.csv")
+vjoin   <- le("validacao_join.csv")
+bi      <- le("base_integrada_sod_dieese.csv")
+painel  <- le("resumo_anual_painel_2021_2024.csv")
+acum    <- le("resumo_poder_compra_acumulado_2021_2024.csv")
+salces  <- le("comparacao_salario_cesta_2021_2024.csv")
+dest    <- le("destaques_poder_compra_2021_2024.csv")
+comp    <- le("analise_componentes_poder_compra_2021_2024.csv")
+vdie    <- le("validacao_dieese_web_vs_xls_aula.csv")
+par     <- le("parametros_modelo_2024.csv")
+res     <- le("resultado_otimizacao_contratacoes.csv")
+resumo  <- le("resumo_otimizacao.csv")
+cmp     <- le("comparacao_metodos_cenarios.csv")
+varr    <- le("sensibilidade_orcamento_varredura.csv")
+meta    <- readLines(file.path(raw, "dieese_coleta_metadados.txt"), encoding = "UTF-8")
+
+rv <- function(ind) resumo$valor[resumo$indicador == ind]
+B0      <- as.numeric(rv(grep("^Orcamento-base", resumo$indicador, value = TRUE)))
+obj0    <- as.numeric(rv("Total de cestas"))
+custo0  <- as.numeric(rv("Custo mensal (R$)"))
+aloc0   <- rv("Alocacao")
+n_eleg  <- nrow(par)
+ex      <- cmp[grepl("Exato", cmp$metodo), ]
+he      <- cmp[grepl("Heur", cmp$metodo), ]
+n_cen   <- nrow(ex)
+n_igual <- sum(abs(he$gap_pct) < 1e-9, na.rm = TRUE)
+vx      <- varr[grepl("Exato", varr$metodo), ]
+vh      <- varr[grepl("Heur", varr$metodo), ]
+f_inv   <- max(vx$fator[!vx$viavel]); f_min <- min(vx$fator[vx$viavel])
+f_sat   <- min(vx$fator[vx$viavel & abs(vx$total_cestas - max(vx$total_cestas, na.rm = TRUE)) < 1e-9])
+coleta  <- sub("^coletado_em: ", "", grep("^coletado_em", meta, value = TRUE))
+c21 <- acum$valor[1]; c24 <- acum$valor[2]; vc <- acum$valor[3]
+p <- function(df, col, cen) df[[col]][df$cenario == cen]
+```
+
+# Resumo {.unnumbered}
+
+Este trabalho responde a uma pergunta de decisão com dados reais: **como uma empresa deve distribuir 20 contratações de profissionais de dados entre as unidades da Federação (UFs) para maximizar o poder de compra da equipe, medido em cestas básicas, respeitando um orçamento mensal, um piso salarial, um limite de 10% dos profissionais de cada UF e uma equipe espalhada por pelo menos três UFs?**
+
+Duas bases abertas foram coletadas por scripts: a pesquisa *State of Data Brazil* (edições 2021 a 2025, `r br(sum(consol$respondentes), 0)` respostas, consolidadas em um único arquivo `.parquet`) e a Pesquisa Nacional da Cesta Básica do DIEESE (2021 a 2024, obtida por *web scraping* da consulta pública do DIEESE). O State of Data fornece o salário típico (média aparada de 10%) e a capacidade de contratação de cada UF; o DIEESE fornece o preço da cesta básica da capital, parâmetro que o State of Data sozinho não tem.
+
+Na parte descritiva, a média simples dos salários típicos estaduais passou de `r rs(sal$media_simples[1])` (2021) para `r rs(sal$media_simples[5])` (2025), e o poder de compra médio no painel balanceado de 16 UFs passou de `r br(c21)` para `r br(c24)` cestas entre 2021 e 2024 (`r pct(vc)`).
+
+Na parte de otimização, o modelo de programação linear inteira mista resolvido pelo `lpSolve` recomenda **`r aloc0`**, com `r br(obj0)` cestas e custo de `r rs(custo0)` dentro de um orçamento-base de `r rs(B0)`. Uma heurística gulosa com busca local encontrou o mesmo ótimo em `r n_igual` de `r n_cen` cenários, sem garantia de otimalidade. Os outros casos ficaram até `r pct(max(he$gap_pct, na.rm = TRUE))` abaixo do ótimo, todos quando o orçamento ou a capacidade por UF ficam apertados. A análise de sensibilidade mostra que o orçamento só limita a solução abaixo de `r pct(100 * f_sat, 1)` do valor-base e que abaixo de `r pct(100 * f_min, 1)` não existe equipe viável.
+
+# Pergunta de decisão
+
+**Pergunta.** Uma empresa vai contratar exatamente 20 pessoas de dados em regime remoto. Quantas contratar em cada UF para que a equipe, somada, consiga comprar o maior número possível de cestas básicas com os salários pagos, sem ultrapassar o orçamento mensal, sem pagar menos que o piso de `r rs(6763.92)`, sem contratar mais de 10% dos profissionais de uma UF e com pelo menos três UFs representadas?
+
+**Por que importa.** O mesmo salário nominal compra quantidades diferentes de alimentos em cada capital. Para uma empresa que contrata remotamente, isso significa que a escolha da UF afeta o bem-estar da equipe sem mudar a folha. As restrições traduzem preocupações reais: orçamento de folha, piso de remuneração, não esgotar um mercado de trabalho local e diversificar geograficamente.
+
+**Requisitos atendidos.**
+
+- *Variáveis controladas pelo decisor:* quantas pessoas contratar em cada UF ($x_i$) e se a UF participa da equipe ($y_i$).
+- *Objetivo mensurável:* maximizar o total de cestas básicas adquiríveis.
+- *Restrições explícitas:* cinco restrições, descritas na Seção 5.
+
+# Bases de dados e coleta
+
+## Base 1 — State of Data Brazil (2021–2025)
+
+A pesquisa da Data Hackers com a Bain & Company traz, para cada respondente, a UF de residência e a faixa salarial, entre outras variáveis. As cinco edições foram usadas com os arquivos `State_of_data_AAAA.csv` da disciplina. O script `01_coleta_state_of_data.R` garante que os cinco arquivos estejam em `dados/raw`. Se algum faltar, ele tenta baixá-lo pela API do Kaggle. Em seguida, registra um manifesto de integridade (MD5, tamanho, número de colunas e data).
+
+Os nomes das colunas mudam entre edições: em 2021–2023 o formato é `('P2_h ', 'Faixa salarial')`, e em 2024–2025 é `2.h_faixa_salarial`. O script `02_consolida_state_of_data_parquet.R` aplica um dicionário de harmonização e grava um único arquivo, `state_of_data_2021_2025.parquet`, com uma linha por respondente e as variáveis `ano`, `id`, `uf`, `faixa_salarial`, `salario_estimado`, `cargo`, `nivel`, `experiencia` e a marca `valido`. O arquivo é relido e conferido ao final.
+
+```{r}
+tab(setNames(transform(consol, ano = as.character(ano)), c("Ano", "Respondentes", "Faixa ausente", "UF ausente/inválida", "Válidos", "IDs duplicados")),
+    caption = "Consolidação do State of Data no arquivo parquet")
+```
+
+## Base 2 — DIEESE, Pesquisa Nacional da Cesta Básica (2021–2024)
+
+O script `03_coleta_dieese.R` envia ao formulário público do DIEESE (<https://www.dieese.org.br/cesta/produto>) a mesma consulta que um usuário faria no site: *Total da Cesta*, *Gasto mensal*, todas as cidades, de 01/2021 a 12/2024. Ele lê a tabela HTML devolvida e grava o HTML bruto e uma tabela em CSV em `dados/raw`. A coleta usada neste relatório foi feita em `r coleta`. Se o site estiver indisponível, o script reutiliza o último snapshot salvo e avisa.
+
+**Validação da coleta.** A tabela coletada foi comparada célula a célula com a planilha `.xls` distribuída em aula. Dos `r 815` valores preenchidos, `r 815 - nrow(vdie)` são idênticos. As `r nrow(vdie)` diferenças são todas de Belo Horizonte, entre 06/2021 e 12/2024: os valores atuais do DIEESE estão em média `r pct(mean(vdie$diferenca_pct))` acima da planilha antiga. Isso indica que o DIEESE revisou a série de Belo Horizonte depois que a planilha foi gerada. Como a fonte oficial é o site, o projeto usa a série atual, e a diferença fica registrada em `validacao_dieese_web_vs_xls_aula.csv`.
+
+**Função da base externa no modelo.** O DIEESE fornece $p_i$, o preço médio anual da cesta básica na capital da UF $i$. É esse parâmetro que converte salário em poder de compra e define o coeficiente da função objetivo. O State of Data sozinho não tem nenhuma medida de custo de vida.
+
+# Tratamento, harmonização e integração
+
+1. **Faixa salarial → valor numérico.** Usa-se o ponto médio quando a faixa tem dois limites e o próprio limite nas faixas abertas ("Menos de R\$ 1.000" → 1.000; "Acima de R\$ 40.001" → 40.001). Dois erros de digitação da fonte foram corrigidos: em 2023, "R\$ 101 a R\$ 2.000" passou a ter limite inferior R\$ 1.001; em 2025, "R\$ 25.001 a R\$ 3000" passou a ter limite superior R\$ 30.000.
+2. **UF.** Os valores foram padronizados em maiúsculas e sem espaços; vazios e valores fora das 27 siglas viraram ausentes. Só entram nos cálculos respondentes com UF e salário válidos.
+3. **Salário típico por UF e ano.** É a média aparada de 10%, que descarta os 10% menores e os 10% maiores. A escolha protege contra as pontas, onde a conversão de faixas é menos confiável, e evita os empates que a mediana produziria.
+4. **DIEESE.** A tabela larga (mês × capital) foi transformada em formato longo. As capitais foram associadas às UFs por nome sem acentos, e Macaé, que não é capital, ficou de fora. A média anual por capital usa apenas os meses com valor; o número de meses é guardado.
+5. **Integração.** O JOIN usa a chave **UF + ano**, não apenas o ano, e o indicador é $\text{cestas} = \text{salário típico} / \text{cesta média}$. O ano de 2025 só entra na análise salarial, porque o DIEESE coletado vai até 2024.
+6. **Painel balanceado.** Na comparação ao longo do tempo, entram apenas as UFs presentes em todos os anos de 2021 a 2024 (16 UFs, 64 observações). Assim, as médias anuais sempre comparam o mesmo conjunto de UFs.
+
+```{r}
+tab(setNames(vjoin, c("Verificação do JOIN", "Valor")), digits = 3,
+    caption = "Validação da integração State of Data + DIEESE")
+```
+
+Das `r vjoin$valor[1]` combinações UF–ano do State of Data, `r vjoin$valor[3]` encontram capital pesquisada pelo DIEESE. As demais são UFs cuja capital não aparece na série no período, como MT e AM em parte dos anos. Uma capital–ano do DIEESE não tem respondentes no State of Data. Não há chaves duplicadas nem valores ausentes, e o indicador recalculado é idêntico ao armazenado. A única capital–ano com menos de 12 meses é Belo Horizonte em 2021 (11 meses).
+
+# Análise descritiva
+
+## Salários de 2021 a 2025
+
+```{r}
+s <- sal[, c("ano", "ufs", "participantes", "media_simples", "salario_estimado")]; s$ano <- as.character(s$ano)
+s$media_simples <- rt(s$media_simples); s$salario_estimado <- rt(s$salario_estimado)
+tab(setNames(s, c("Ano", "UFs", "Participantes", "Média simples", "Média ponderada")),
+    align = "rrrrr", caption = "Salário típico estimado por ano (valores nominais)")
+```
+
+A média simples, em que cada UF tem o mesmo peso, caiu em 2022 e cresceu `r pct((sal$media_simples[5] / sal$media_simples[1] - 1) * 100)` entre 2021 e 2025. A média ponderada pelos participantes cresceu em todos os anos e acumulou `r pct((sal$salario_estimado[5] / sal$salario_estimado[1] - 1) * 100)`. As duas medidas respondem a perguntas diferentes e não devem ser confundidas.
+
+```{r}
+#| fig-cap: "Salário típico estimado (média ponderada pelos participantes)"
+#| out-width: "85%"
+include_graphics(fig("grafico_salario_estimado_2021_2025.png"), rel_path = FALSE)
+```
+
+## Poder de compra de 2021 a 2024 (painel de 16 UFs)
+
+```{r}
+q <- painel; q$ano <- as.character(q$ano)
+q$salario_medio_uf <- rt(q$salario_medio_uf); q$cesta_media_uf <- rt(q$cesta_media_uf)
+q$media_cestas <- br(q$media_cestas)
+for (v in c("variacao_salario", "variacao_cesta", "variacao_cestas"))
+  q[[v]] <- ifelse(is.na(painel[[v]]), "--", pct(painel[[v]]))
+tab(setNames(q[, -2], c("Ano", "Salário médio", "Cesta média", "Cestas", "Var. salário", "Var. cesta", "Var. cestas")),
+    align = "rrrrrrr", caption = "Painel balanceado: médias anuais com peso igual por UF")
+```
+
+O poder de compra caiu em 2022, quando a cesta subiu `r pct(painel$variacao_cesta[2])` e o salário médio recuou, e se recuperou em 2023 e 2024. No acumulado, o salário médio do painel cresceu `r pct(salces$valor[1])` e a cesta `r pct(salces$valor[2])`, uma diferença de `r br(salces$valor[3])` p.p. A quantidade média de cestas passou de `r br(c21)` para `r br(c24)`, uma alta de `r pct(vc)`.
+
+```{r}
+#| fig-cap: "Variação do poder de compra por capital, 2021 a 2024"
+#| out-width: "80%"
+include_graphics(fig("grafico_variacao_poder_compra_por_uf_2021_2024.png"), rel_path = FALSE)
+```
+
+```{r}
+d <- comp[c(1:3, (nrow(comp) - 2):nrow(comp)), c("uf", "cidade", "variacao_salario", "variacao_cesta", "variacao_poder_compra")]
+d[3:5] <- lapply(d[3:5], pct)
+tab(setNames(d, c("UF", "Capital", "Var. salário", "Var. cesta", "Var. poder de compra")), row.names = FALSE,
+    align = "llrrr", caption = "Maiores aumentos e reduções do poder de compra e seus componentes")
+```
+
+`r comp$cidade[1]` teve a maior alta, porque o salário cresceu muito mais que a cesta. `r comp$cidade[nrow(comp)]` teve a maior queda: o salário típico caiu e a cesta subiu. A média do painel melhorou, mas não em todas as capitais.
+
+# Formulação matemática
+
+## Conjuntos, parâmetros e origem dos dados
+
+Seja $I$ o conjunto das UFs de 2024 com capital pesquisada pelo DIEESE e com capacidade de pelo menos uma contratação. Há $|I| = `r n_eleg`$ UFs elegíveis.
+
+| Parâmetro | Significado | Origem (base e coluna) |
+|:--------|:---------------|:-----------------------------------|
+| $s_i$ | Salário típico da UF $i$ | State of Data 2024: `2.h_faixa_salarial` → ponto médio → média aparada de 10% por `1.i.1_uf_onde_mora` |
+| $c_i$ | Custo mensal de contratar em $i$ | $\max(s_i,\ \text{piso})$ |
+| $p_i$ | Preço médio da cesta na capital de $i$ | DIEESE: *Total da Cesta*, gasto mensal, média dos meses de 2024 |
+| $b_i$ | Cestas por profissional em $i$ | $c_i / p_i$ (integração State of Data + DIEESE) |
+| $r_i$ | Respondentes válidos em $i$ | State of Data 2024: contagem por `1.i.1_uf_onde_mora` |
+| $u_i$ | Capacidade máxima em $i$ | $\lfloor 0{,}10 \cdot r_i \rfloor$ |
+| $N$, $m$ | Equipe e mínimo de UFs | Enunciado: $N = 20$, $m = 3$ |
+| piso | Piso salarial | Enunciado: R\$ 6.763,92 |
+| $B$ | Orçamento mensal | Hipótese: $N \times$ média de $c_i$ ponderada por $r_i$ |
+
+: Parâmetros do modelo e sua origem
+
+
+**Hipótese do orçamento.** O enunciado não fixa um valor monetário. Para ter um cenário reproduzível, adotou-se $B = 20 \times$ (média dos salários ajustados ao piso, ponderada pelo número de respondentes das UFs elegíveis) $=$ `r rs(B0)` por mês. Essa é uma escolha de modelagem, não um dado fornecido, e por isso foi testada na análise de sensibilidade.
+
+## Variáveis de decisão
+
+- $x_i \in \mathbb{Z}_{\ge 0}$: número de profissionais contratados na UF $i$;
+- $y_i \in \{0, 1\}$: vale 1 se a UF $i$ participa da equipe.
+
+## Função objetivo
+
+$$\max \; Z = \sum_{i \in I} b_i \, x_i, \qquad b_i = \frac{\max(s_i, \text{piso})}{p_i}$$
+
+## Restrições
+
+$$
+\begin{aligned}
+&\textstyle\sum_{i} x_i = N = 20 && \text{(R1) tamanho da equipe}\\
+&\textstyle\sum_{i} c_i \, x_i \le B && \text{(R2) orçamento mensal}\\
+&x_i \le u_i \, y_i \quad \forall i && \text{(R3) limite de 10\% e ligação } x\text{–}y\\
+&y_i \le x_i \quad \forall i && \text{(R4) só participa quem contrata}\\
+&\textstyle\sum_{i} y_i \ge m = 3 && \text{(R5) pelo menos três UFs}\\
+&x_i \in \mathbb{Z}_{\ge 0},\; y_i \in \{0,1\} && \text{(R6) domínio}
+\end{aligned}
+$$
+
+O piso salarial não aparece como restrição separada: ele está embutido no custo $c_i = \max(s_i, \text{piso})$, de modo que nenhuma contratação é remunerada abaixo dele. Em 2024, o menor salário típico entre as UFs elegíveis já fica acima do piso, então o ajuste não altera nenhum custo.
+
+| Restrição | Classificação | Justificativa |
+|:----------|:---------|:--------------------------------|
+| R1 Total = 20 | Dura | Demanda da empresa: a equipe tem tamanho fixo |
+| R2 Orçamento | Negociável | Valor definido por hipótese; a diretoria pode revê-lo |
+| R3 Limite de 10% por UF | Negociável | Prudência de mercado (não esvaziar uma UF), não uma lei |
+| R3/R4 Ligação $x$–$y$ | Dura (estrutural) | Necessária para o modelo contar UFs corretamente |
+| R5 Mínimo de 3 UFs | Negociável | Política de diversificação; pode ser relaxada ou endurecida |
+| Piso salarial | Dura | Política salarial mínima da empresa |
+| R6 Integralidade | Dura | Não existe contratar fração de pessoa |
+
+: Restrições duras e negociáveis
+
+
+# Métodos de solução
+
+## Método exato: programação linear inteira mista (lpSolve)
+
+O modelo foi resolvido com `lpSolve::lp()`, com $x$ inteiro e $y$ binário. O pacote usa *branch-and-bound* sobre relaxações lineares (simplex). Ao terminar com status 0, a solução é **ótima comprovada**. O script `05_otimizacao_exata.R` verifica o status e confere cada restrição em uma função independente do solver (`validar_solucao()`): integralidade, total de 20, orçamento, limite por UF, mínimo de UFs e piso. Para conferência externa, o mesmo modelo foi resolvido com outro solver (HiGHS, via Python), que retornou as mesmas soluções nos três cenários de orçamento.
+
+## Método heurístico: construção gulosa + busca local
+
+O método (`resolver_heuristico()` em `00_setup.R`) tem três passos:
+
+1. **Ordenação gulosa.** As UFs são ordenadas por $b_i$ decrescente, ou seja, primeiro onde cada profissional compra mais cestas.
+2. **Construção viável.** O método abre as $m$ melhores UFs com uma vaga cada e depois preenche as vagas uma a uma, sempre na melhor UF que ainda tem capacidade. Antes de cada inclusão, testa se ainda é possível completar as 20 vagas sem estourar o orçamento, usando as vagas mais baratas restantes. Esse teste impede que o guloso fique preso em uma solução inviável.
+3. **Busca local.** O método procura a melhor transferência de **um** profissional de uma UF $a$ para outra $b$ que aumente $Z$, respeite o orçamento e mantenha pelo menos $m$ UFs. Repete até não haver melhoria, ou seja, até um ótimo local nessa vizinhança.
+
+O método é simples, explicável e sempre devolve uma solução viável quando o teste de completabilidade passa, mas **não garante o ótimo**.
+
+# Resultados e comparação entre os métodos
+
+## Solução do cenário-base
+
+```{r}
+r <- res[res$contratados > 0, c("uf", "cidade", "respondentes", "limite_contratacao", "salario_contratacao",
+                                "cesta_media", "cestas_por_profissional", "contratados", "custo_mensal", "cestas_totais")]
+r$salario_contratacao <- br(r$salario_contratacao); r$cesta_media <- br(r$cesta_media)
+r$cestas_por_profissional <- br(r$cestas_por_profissional); r$custo_mensal <- br(r$custo_mensal)
+r$cestas_totais <- br(r$cestas_totais)
+tab(setNames(r, c("UF", "Capital", "Resp.", "Limite", "Salário", "Cesta", "Cestas/prof.", "Contr.",
+                  "Custo mensal", "Cestas")), row.names = FALSE, align = "llrrrrrrrr",
+    caption = "Alocação ótima no cenário-base (2024; salário, cesta e custo em reais por mês)")
+```
+
+A solução ótima contrata **`r aloc0`**, totalizando `r br(obj0)` cestas (`r br(obj0 / 20)` por profissional), com custo de `r rs(custo0)` e folga de `r rs(B0 - custo0)` no orçamento.
+
+- **Recife (PE)** é a UF com mais cestas por profissional e preenche todo o seu limite de 10%.
+- **São Paulo (SP)** vem em seguida e completa a equipe.
+- **Salvador (BA)** entra só porque a restrição R5 exige três UFs. Sem ela, a décima contratação iria para SP.
+
+```{r}
+#| fig-cap: "Alocação ótima por cenário de orçamento (método exato)"
+#| out-width: "85%"
+include_graphics(fig("grafico_otimizacao_contratacoes.png"), rel_path = FALSE)
+```
+
+## Comparação exato × heurístico
+
+\small
+
+```{r}
+k <- merge(ex[, c("grupo", "cenario", "total_cestas", "alocacao", "tempo_ms")],
+           he[, c("cenario", "total_cestas", "alocacao", "tempo_ms", "gap_pct")], by = "cenario", suffixes = c("_ex", "_he"))
+k <- k[match(ex$cenario, k$cenario), ]
+k <- data.frame(Cenário = k$cenario, `Z exato` = br(k$total_cestas_ex), `Z heurístico` = br(k$total_cestas_he),
+                `Gap` = pct(k$gap_pct), `ms exato` = br(k$tempo_ms_ex), `ms heur.` = br(k$tempo_ms_he),
+                `Alocação heurística` = k$alocacao_he, check.names = FALSE)
+tab(k, row.names = FALSE, align = "lrrrrrl", caption = "Exato × heurístico em todos os cenários (tempos médios em milissegundos)")
+```
+
+\normalsize
+
+```{r}
+ag <- data.frame(Critério = c("Valor do objetivo", "Viabilidade", "Tempo médio", "Garantia"),
+  Exato = c("Ótimo em todos os cenários", "Todas as soluções conferidas", paste(br(median(ex$tempo_ms)), "ms"),
+            "Otimalidade comprovada (B&B)"),
+  Heuristico = c(sprintf("Igual ao ótimo em %d de %d; gap máx. %s", n_igual, n_cen, pct(max(he$gap_pct, na.rm = TRUE))),
+                 "Todas as soluções conferidas", paste(br(median(he$tempo_ms)), "ms"),
+                 "Nenhuma: ótimo local na vizinhança de 1 transferência"))
+tab(setNames(ag, c("Critério", "Exato (lpSolve)", "Heurístico (guloso + busca local)")),
+    caption = "Resumo da comparação entre os métodos")
+```
+
+```{r}
+#| fig-cap: "Distância do heurístico ao ótimo em cada cenário"
+#| out-width: "80%"
+include_graphics(fig("grafico_comparacao_metodos.png"), rel_path = FALSE)
+```
+
+**O que a comparação revela:**
+
+- **Folga x aperto.** Quando o orçamento folga, o critério guloso (mais cestas por profissional primeiro) coincide com o ótimo. Quando o orçamento ou o limite por UF apertam, o guloso gasta cedo demais nas UFs caras e a busca local não consegue desfazer isso.
+  - Com orçamento −10%, o heurístico chega a `r p(he, "alocacao", "Orcamento -10%")`; o ótimo é `r p(ex, "alocacao", "Orcamento -10%")`.
+  - Com limite de 5%, o ótimo troca simultaneamente uma vaga de GO por DF e uma de SP por BA. Esse movimento composto está fora da vizinhança de uma transferência.
+- **Tempo.** Neste problema pequeno (`r n_eleg` UFs), o solver exato é **mais rápido** que a heurística escrita em R puro: o `lpSolve` roda em C compilado. Em instâncias pequenas, portanto, o método exato é melhor em qualidade **e** em tempo. A heurística serve como referência, alternativa sem solver e ponto de partida para instâncias maiores.
+
+# Análise de sensibilidade
+
+## Orçamento
+
+```{r}
+#| fig-cap: "Total de cestas em função do orçamento (exato × heurístico)"
+#| out-width: "88%"
+include_graphics(fig("grafico_sensibilidade_orcamento.png"), rel_path = FALSE)
+```
+
+- **Abaixo de `r pct(100 * f_min, 1)` do orçamento-base** (`r rs(f_min * B0)`) o problema é **inviável**. As 20 vagas mais baratas disponíveis, respeitando os limites e as três UFs, custam mais do que isso.
+- **Entre `r pct(100 * f_min, 1)` e `r pct(100 * f_sat, 1)`** o orçamento é a restrição ativa. Cada redução troca profissionais de SP por UFs mais baratas (BA, PB, GO, MS, SE) e o total de cestas cai. A queda é suave até cerca de 82,5% e abrupta abaixo disso.
+- **A partir de `r pct(100 * f_sat, 1)`** o orçamento sobra e a solução não muda. Quem limita passa a ser a capacidade de Recife e a exigência de três UFs.
+
+Nos cenários pedidos: com −10% o ótimo cai para `r br(p(ex, "total_cestas", "Orcamento -10%"))` cestas (`r p(ex, "alocacao", "Orcamento -10%")`); com +10% nada muda.
+
+## Mínimo de UFs e limite por UF
+
+```{r}
+z <- ex[ex$grupo != "Orcamento", c("grupo", "cenario", "ufs_elegiveis", "total_cestas", "alocacao")]
+z$total_cestas <- br(z$total_cestas)
+tab(setNames(z, c("Restrição alterada", "Cenário", "UFs elegíveis", "Z ótimo", "Alocação ótima")), row.names = FALSE,
+    caption = "Sensibilidade às restrições R5 e R3 (orçamento-base)")
+```
+
+- **Exigir mais UFs custa pouco.** Passar de 3 para 8 UFs reduz o total de `r br(p(ex, "total_cestas", "Min. 3 UFs"))` para `r br(p(ex, "total_cestas", "Min. 8 UFs"))` cestas (`r pct((p(ex, "total_cestas", "Min. 8 UFs") / p(ex, "total_cestas", "Min. 3 UFs") - 1) * 100)`), porque as UFs seguintes (DF, PB, RN) têm $b_i$ próximos.
+- **O limite por UF pesa mais.** Com 5%, Recife só aceita 5 pessoas e o ótimo cai para `r br(p(ex, "total_cestas", "Limite 5%"))`. Com 20%, Recife recebe 18 pessoas e o total sobe para `r br(p(ex, "total_cestas", "Limite 20%"))`.
+- **Conclusão.** A capacidade de Recife é o principal gargalo do modelo.
+
+# Interpretação: o que a solução permite e o que não permite concluir
+
+**Permite concluir que:**
+
+- **Recife lidera.** Com os parâmetros de 2024 e as hipóteses adotadas, Recife, São Paulo e Salvador são as UFs em que o salário típico de dados compra mais cestas, e Recife é a melhor escolha por profissional.
+- **O orçamento-base tem folga.** Ele cobre a alocação ótima com cerca de `r rs(B0 - custo0, 0)` de sobra; cortes de até `r pct(100 - 100 * f_sat, 1)` não mudam a decisão.
+- **A diversificação custa pouco.** Exigir mais UFs tem custo pequeno, ao passo que restringir a capacidade por UF tem custo maior.
+- **O método exato é preferível aqui.** Neste tamanho de problema, o solver é melhor que a heurística em qualidade e em tempo.
+
+**Não permite concluir que:**
+
+- **Não há garantia por pessoa.** Uma pessoa específica contratada em Recife não necessariamente terá mais poder de compra: o salário típico é uma média aparada de faixas, não uma oferta real de mercado.
+- **Não é custo de vida completo.** A cesta mede só alimentação básica na capital e ignora moradia, transporte, saúde e impostos.
+- **Não vale para outros anos.** A alocação é de 2024; salários e cestas mudam a cada ano (veja a Seção 4).
+- **O orçamento não é um dado.** O valor-base é uma hipótese, não um número fornecido pela empresa ou pelo professor.
+- **Não diz nada sobre qualidade.** O modelo não mede competência, senioridade ou produtividade dos contratados.
+
+# Conclusões
+
+O trabalho integrou duas bases abertas, coletadas por script, e transformou a análise descritiva em uma decisão de otimização.
+
+- **Descritivo.** Os salários de dados cresceram em termos nominais entre 2021 e 2025, e o poder de compra médio em cestas melhorou `r pct(vc)` entre 2021 e 2024. Essa melhora é desigual: `r comp$cidade[1]` ganhou `r pct(comp$variacao_poder_compra[1])` e `r comp$cidade[nrow(comp)]` perdeu `r pct(abs(comp$variacao_poder_compra[nrow(comp)]))`.
+- **Prescritivo.** O modelo inteiro misto recomenda `r aloc0`. A restrição que mais pesa é a capacidade de contratação em Recife, não o orçamento, que só passa a limitar abaixo de `r pct(100 * f_sat, 1)` do valor-base.
+- **Métodos.** A heurística gulosa com busca local é competitiva quando há folga, mas perde até `r pct(max(he$gap_pct, na.rm = TRUE))` quando as restrições apertam, e não tem garantia de otimalidade.
+
+# Limitações e hipóteses de modelagem
+
+- **Faixas salariais.** O ponto médio é uma aproximação; nas faixas abertas, o valor atribuído é o próprio limite.
+- **Amostra do State of Data.** A amostra não é probabilística e muda de composição entre edições. O número de respondentes por UF também é usado como proxy do tamanho do mercado, origem do limite de 10%.
+- **Nome das edições.** O arquivo `State_of_data_2024.csv` corresponde à edição 2024/2025, coletada no fim de 2024; o de 2025, à edição coletada no fim de 2025. Os anos seguem a convenção dos arquivos da disciplina.
+- **Cesta da capital.** O preço da capital representa toda a UF, e só há UFs com capital pesquisada pelo DIEESE no período (`r n_eleg` elegíveis em 2024).
+- **Valores nominais.** Salários e cestas não foram deflacionados.
+- **Revisão do DIEESE.** A série atual de Belo Horizonte difere da planilha da aula, e os resultados de MG mudam levemente em relação à versão anterior deste relatório.
+- **Duplicatas.** Algumas edições têm poucos identificadores duplicados (veja a Tabela 1). Eles foram mantidos, como no tratamento original.
+- **Hipóteses do modelo.** O orçamento-base é uma hipótese; o piso e os parâmetros $N$, $m$ e 10% vêm do enunciado. O modelo é determinístico e de um único período.
+- **Coleta do State of Data.** A coleta usa os arquivos oficiais da disciplina, com verificação por MD5. O download pela API do Kaggle é opcional, exige credenciais e não foi testado neste ambiente.
+
+# Reprodutibilidade {.unnumbered}
+
+Todo o processo roda com `scripts/run_all.R` (botão *Source* no RStudio), na ordem: `01` coleta State of Data → `02` parquet → `03` coleta DIEESE → `04` ETL, integração, análises e gráficos → `05` método exato → `06` heurística, comparação e sensibilidade → renderização deste relatório (`docs/relatorio.qmd`). Todas as saídas ficam em `dados/processed`.
+
+# Referências {.unnumbered}
+
+DATA HACKERS; BAIN & COMPANY. *State of Data Brazil*, edições 2021 a 2025. Disponível em: https://www.kaggle.com/datahackers.
+
+DIEESE. *Pesquisa Nacional da Cesta Básica de Alimentos*. Consulta pública: https://www.dieese.org.br/cesta/.
+
+BERKELAAR, M. et al. *lpSolve: Interface to Lp_solve to Solve Linear/Integer Programs*. Pacote R.
+
+R CORE TEAM. *R: A Language and Environment for Statistical Computing*. Vienna: R Foundation, 2025.
