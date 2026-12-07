@@ -1,0 +1,7 @@
+"indicador","periodo","resultado","observacao"
+"Salario tipico medio estimado por UF","2021-2025","R$ 7.249,53 em 2021; R$ 9.986,71 em 2025","Media simples dos salarios tipicos estaduais; valores nominais"
+"Variacao nominal do salario tipico medio","2021-2025","37,76%","Calculada a partir dos resultados estaduais de 2021 e 2025"
+"Variacao media do preco da cesta","2021-2024","20,40%","Media da cesta nas UFs do painel balanceado"
+"Variacao media do poder de compra","2021-2024","5,38%","Comparacao do indicador salario tipico dividido pela cesta media"
+"Maior aumento do poder de compra por UF","2021-2024","João Pessoa (PB): 34,51%","Maior variacao percentual calculada na comparacao por UF"
+"Maior reducao do poder de compra por UF","2021-2024","Goiânia (GO): -22,83%","Menor variacao percentual calculada na comparacao por UF"
